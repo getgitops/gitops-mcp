@@ -120,12 +120,11 @@ describe('e2e with the MCP SDK client', () => {
     await client.close();
   });
 
-  it('a revoked token gives a readable tool error', async () => {
-    const client = await connect('gvs_revoked');
-    const result = await client.callTool({ name: 'list_projects', arguments: {} });
-    expect(result.isError).toBe(true);
-    expect((result.content as { text: string }[])[0]!.text).toMatch(/token inválido o revocado/i);
-    await client.close();
+  it('a revoked token is rejected with HTTP 401, not a tool error', async () => {
+    const res = await post({ Authorization: 'Bearer gvs_revoked' });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('www-authenticate')).toContain('Bearer realm="gitops-mcp"');
+    await expect(connect('gvs_revoked')).rejects.toThrow();
   });
 
   it('never logs the token', () => {
