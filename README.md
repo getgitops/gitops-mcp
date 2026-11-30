@@ -93,7 +93,28 @@ Todas devuelven primero un resumen corto y después JSON compacto (sin nulls). L
 | --------------- | ------------------- | --------------------------------------------------------------------- |
 | `list_projects` | `GET /api/projects` | Proyectos visibles (`organization?` por slug/id, `limit?`, `cursor?`) |
 
-Pendientes: Code Report y CVEs (#129), Monitoring (#130).
+Pendientes: Code Report y CVEs (#129).
+
+## Monitoring
+
+| Tool                    | API                                                          | Descripción                                                                                                        |
+| ----------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `get_monitoring_status` | `GET /api/monitoring/status`, `GET /api/monitoring/monitors` | "¿Está todo bien?": `project` **o** `service` (exactamente uno)                                                    |
+| `list_monitors`         | `GET /api/monitoring/monitors`                               | `project`, `service?`, `limit?`, `cursor?`                                                                         |
+| `get_monitor`           | `GET /api/monitoring/monitors/[id]`                          | Uptime 24h/7d/30d, incidente abierto y últimos incidentes                                                          |
+| `create_monitor`        | `POST /api/monitoring/monitors`                              | `project`, `url`, `name?`, `method?`, `interval?` (30-3600 s), `timeout?` (1-30 s), `expected_status?`, `service?` |
+| `test_monitor`          | `POST /api/monitoring/monitors/[id]/test`                    | Un chequeo inmediato; no se guarda en el historial                                                                 |
+
+Ejemplos:
+
+- "¿Está todo bien en acme/billing?" → `acme/billing: 5 up, 1 down (api-health desde hace 12 min: timeout) · 0 degradados`
+- "Crea un monitor para https://api.acme.com/health en el proyecto acme/billing" → `Monitor creado: api.acme.com/health (GET https://api.acme.com/health cada 60 s) en acme/billing. Empezará a chequearse en breve.`
+
+Notas:
+
+- `create_monitor` **no admite cabeceras ni body** en v1 (el schema no los acepta y la API los rechaza para claves MCP). Las respuestas solo incluyen nombres de cabeceras y si hay body, nunca sus valores.
+- Los errores de validación de la API se traducen al nombre de cada input (`intervalSeconds` → `interval`, `timeoutMs` → `timeout`…) con una explicación para que el agente pueda corregirlo. Si Monitoring no está activado en el proyecto, el error lo indica.
+- `create_monitor` y `test_monitor` no son de solo lectura: el cliente suele pedir confirmación.
 
 ## Licencia
 

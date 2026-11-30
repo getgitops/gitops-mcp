@@ -23,6 +23,20 @@ export function toolResult(summary: string, data: object): CallToolResult {
   };
 }
 
+/**
+ * A failure whose message is already written for the agent (e.g. translated API validation
+ * errors). `api` keeps the original API error so `runTool` can still log its status and code.
+ */
+export class ToolMessageError extends Error {
+  constructor(
+    message: string,
+    readonly api?: GitOpsApiError,
+  ) {
+    super(message);
+    this.name = 'ToolMessageError';
+  }
+}
+
 function describe(err: GitOpsApiError): string {
   switch (err.status) {
     case 401:
@@ -58,7 +72,7 @@ function describe(err: GitOpsApiError): string {
 export function toolError(err: unknown): CallToolResult {
   let text: string;
   if (err instanceof GitOpsApiError) text = describe(err);
-  else if (err instanceof ResolveError) text = err.message;
+  else if (err instanceof ResolveError || err instanceof ToolMessageError) text = err.message;
   else text = 'Error interno del servidor MCP.';
   return { isError: true, content: [{ type: 'text', text }] };
 }
