@@ -1,7 +1,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { GitOpsApiError, type GitOpsApiClient } from '../api/client.js';
 import type { Logger } from '../log.js';
-import { toolError } from './result.js';
+import { ToolMessageError, toolError } from './result.js';
 
 /** What every tool gets. One per MCP request; `client` already carries the caller's token. */
 export interface ToolContext {
@@ -26,10 +26,11 @@ export async function runTool(
     ctx.log.info('tool ok', { ...base, durationMs: Date.now() - started });
     return result;
   } catch (err) {
+    const api = err instanceof ToolMessageError ? err.api : err;
     ctx.log.warn('tool error', {
       ...base,
       durationMs: Date.now() - started,
-      ...(err instanceof GitOpsApiError ? { apiStatus: err.status, code: err.code } : {}),
+      ...(api instanceof GitOpsApiError ? { apiStatus: api.status, code: api.code } : {}),
     });
     return toolError(err);
   }

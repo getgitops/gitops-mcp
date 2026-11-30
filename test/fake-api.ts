@@ -87,14 +87,14 @@ export function seed(): FakeDb {
     serviceId,
     enabled: true,
     status,
-    uptime24h: status === 'down' ? 91.5 : 100,
+    uptime24h: status === 'down' ? 0.915 : 1,
     hasHeaders: false,
     hasBody: false,
     headerNames: [],
     intervalSeconds: 60,
     timeoutMs: 10000,
     expectedStatus: 200,
-    uptime: { h24: status === 'down' ? 91.5 : 100, d7: 99.9, d30: 99.95 },
+    uptime: { h24: status === 'down' ? 0.915 : 1, d7: 0.999, d30: 0.9995 },
     openIncident:
       status === 'down'
         ? {
@@ -407,7 +407,10 @@ export function defaultRoutes(): Route[] {
       handler: ({ url, db }) => {
         const projectId = url.searchParams.get('projectId');
         if (!projectId) return err(400, 'invalid_request', 'projectId is required');
-        if (!db.projects.some((p) => p.id === projectId)) return notFound('Project');
+        const statusProject = db.projects.find((p) => p.id === projectId);
+        if (!statusProject) return notFound('Project');
+        if (!statusProject.modules.includes('monitoring'))
+          return err(409, 'module_disabled', 'Monitoring is not enabled in this project');
         const rows = db.monitors.filter((m) => m.projectId === projectId);
         const status: ApiMonitoringStatus = {
           up: 0,
@@ -446,10 +449,29 @@ export function defaultRoutes(): Route[] {
           );
         const project = db.projects.find((p) => p.id === b.projectId);
         if (!project) return notFound('Project');
+        if (!project.modules.includes('monitoring'))
+          return err(409, 'module_disabled', 'Monitoring is not enabled in this project');
         const errors: Record<string, string> = {};
         if (typeof b.name !== 'string' || !b.name) errors.name = 'monitoring.errors.required';
         if (typeof b.url !== 'string' || !/^https?:\/\//.test(b.url))
           errors.url = 'monitoring.errors.invalid_url';
+        const interval = b.intervalSeconds;
+        if (
+          interval !== undefined &&
+          (typeof interval !== 'number' || interval < 30 || interval > 3600)
+        )
+          errors.intervalSeconds = 'monitoring.errors.out_of_range';
+        const timeoutMs = b.timeoutMs;
+        if (
+          timeoutMs !== undefined &&
+          (typeof timeoutMs !== 'number' || timeoutMs < 1000 || timeoutMs > 30000)
+        )
+          errors.timeoutMs = 'monitoring.errors.out_of_range';
+        if (
+          typeof b.method === 'string' &&
+          !/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/i.test(b.method)
+        )
+          errors.method = 'monitoring.errors.invalid_method';
         if (Object.keys(errors).length)
           return err(400, 'validation_failed', 'Invalid monitor', errors);
         const created = {
