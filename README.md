@@ -1,3 +1,100 @@
 # gitops-mcp
 
-Servidor MCP de [GitOps](https://github.com/getgitops/gitops) para agentes IA. Diseño: ADR 0005 en el repo `gitops`.
+Servidor [MCP](https://modelcontextprotocol.io) de [GitOps](https://github.com/getgitops/gitops) para agentes IA (Claude Code en terminal o VS Code). Permite preguntar "¿está este servicio sano y seguro?" sin salir de la conversación: Code Report, monitorización y CVEs.
+
+Diseño completo: ADR 0005 (`docs/adr/0005-mcp-server.md` en el repo `gitops`).
+
+## Arquitectura
+
+```
+Claude Code ──MCP (HTTP + Bearer gvs_…)──▶ gitops-mcp ──REST + mismo Bearer──▶ GitOps API ──▶ GitDB
+                                            (sin estado)                       (permisos, auditoría,
+                                                                                vault bloqueado)
+```
+
+- **Sin acceso a GitDB, sin credenciales propias, sin estado.** Cada tool son una o varias llamadas REST a `/api/...` reenviando la cabecera `Authorization` del usuario tal cual. Permisos, auditoría y rate limit viven en la API: el MCP no puede hacer nada que el usuario no pueda hacer en la UI.
+- **Transporte:** Streamable HTTP en modo stateless (un server + transport nuevo por petición, sin `Mcp-Session-Id`). Cualquier réplica atiende cualquier petición.
+- **Sin vault:** no hay ninguna tool de secretos ni una tool genérica "llama a cualquier endpoint".
+- No se guarda ni se loguea el token, las cabeceras, los argumentos ni los cuerpos de respuesta.
+
+## Variables de entorno
+
+| Variable                | Por defecto   | Descripción                                 |
+| ----------------------- | ------------- | ------------------------------------------- |
+| `GITOPS_API_URL`        | (obligatoria) | URL base de la API de GitOps                |
+| `PORT`                  | `3000`        | Puerto HTTP                                 |
+| `GITOPS_API_TIMEOUT_MS` | `10000`       | Timeout de cada petición a la API           |
+| `LOG_LEVEL`             | `info`        | `debug`, `info`, `warn`, `error` o `silent` |
+
+Ver `.env.example`.
+
+## Endpoints
+
+- `POST /mcp`: protocolo MCP. Requiere `Authorization: Bearer gvs_…` (si no, 401 con `WWW-Authenticate: Bearer realm="gitops-mcp"`).
+- `GET /mcp` y `DELETE /mcp`: 405 (modo stateless).
+- `GET /healthz`: `200 {"ok":true}`.
+
+## Desarrollo local
+
+Requiere Node 22+ y [bun](https://bun.sh).
+
+```bash
+bun install
+cp .env.example .env            # y ajusta GITOPS_API_URL
+GITOPS_API_URL=http://localhost:5173 bun run dev
+```
+
+Scripts: `dev`, `build` (tsc → `dist/`), `start`, `test` (vitest), `lint`, `typecheck`, `format`.
+
+Los tests no necesitan la API real: `test/fake-api.ts` levanta una API falsa en memoria (2 organizaciones, 3 proyectos, servicios, vulnerabilidades, monitores y CVEs) y los tests e2e usan el cliente MCP del SDK contra el servidor real.
+
+Docker:
+
+```bash
+docker build -t gitops-mcp .
+docker run --rm -p 3000:3000 -e GITOPS_API_URL=https://cloud.getgitops.com gitops-mcp
+```
+
+## Uso desde Claude Code
+
+1. En GitOps, ve a **/profile → "Para MCP / agentes IA"** y crea una clave MCP. Empieza por `gvs_…` y se muestra una sola vez. La clave actúa con los permisos de tu usuario (sin vault).
+2. Añade el servidor:
+
+   ```bash
+   claude mcp add --transport http gitops https://mcp.cloud.getgitops.com/mcp \
+     --header "Authorization: Bearer gvs_…"
+   ```
+
+   Para desarrollo, el servidor es `mcp.cloud.dev.getgitops.com`; en local, `http://localhost:3000/mcp`.
+
+3. En VS Code o para compartirlo en un proyecto, usa un `.mcp.json` en la raíz (no subas el token; usa una variable de entorno):
+
+   ```json
+   {
+     "mcpServers": {
+       "gitops": {
+         "type": "http",
+         "url": "https://mcp.cloud.getgitops.com/mcp",
+         "headers": { "Authorization": "Bearer ${GITOPS_MCP_TOKEN}" }
+       }
+     }
+   }
+   ```
+
+4. Pregunta, por ejemplo: "¿qué proyectos tengo en GitOps?".
+
+Las tools aceptan referencias legibles: `org/proyecto`, `proyecto` (si es único) o `org/proyecto/servicio`, además de ids.
+
+## Tools
+
+Todas devuelven primero un resumen corto y después JSON compacto (sin nulls). Los errores de la API se devuelven como errores de tool legibles (`isError`), nunca como stack traces.
+
+| Tool            | API                 | Descripción                                                           |
+| --------------- | ------------------- | --------------------------------------------------------------------- |
+| `list_projects` | `GET /api/projects` | Proyectos visibles (`organization?` por slug/id, `limit?`, `cursor?`) |
+
+Pendientes: Code Report y CVEs (#129), Monitoring (#130).
+
+## Licencia
+
+Ver `license.md`.
