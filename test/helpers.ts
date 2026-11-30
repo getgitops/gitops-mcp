@@ -29,6 +29,7 @@ export async function startMcp(api: FakeApi, overrides: Partial<Config> = {}): P
   const config: Config = {
     port: 0,
     apiUrl: api.url,
+    authServerUrl: api.url,
     apiTimeoutMs: 5000,
     logLevel: 'debug',
     ...overrides,

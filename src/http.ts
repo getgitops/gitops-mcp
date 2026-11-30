@@ -2,6 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { GitOpsApiClient } from './api/client.js';
+import {
+  CORS_HEADERS,
+  METADATA_CORS_HEADERS,
+  TokenValidator,
+  metadataPaths,
+  protectedResourceMetadata,
+  sendNoContent,
+  wwwAuthenticate,
+} from './auth.js';
 import type { Config } from './config.js';
 import type { Logger } from './log.js';
 import { createMcpServer } from './server.js';
@@ -41,7 +50,12 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 }
 
 export function createHttpServer(config: Config, log: Logger): Server {
+  const validator = new TokenValidator();
+  const resourceMetadataPaths = metadataPaths(config);
+
   async function handleMcp(req: IncomingMessage, res: ServerResponse, requestId: string) {
+    for (const [name, value] of Object.entries(CORS_HEADERS)) res.setHeader(name, value);
+    if (req.method === 'OPTIONS') return sendNoContent(res, {});
     if (req.method !== 'POST') {
       return sendJson(res, 405, rpcError(-32000, 'Method not allowed.'), { Allow: 'POST' });
     }
@@ -51,9 +65,29 @@ export function createHttpServer(config: Config, log: Logger): Server {
       return sendJson(
         res,
         401,
-        rpcError(-32001, 'Unauthorized: send "Authorization: Bearer <GitOps MCP key>".'),
-        { 'WWW-Authenticate': 'Bearer realm="gitops-mcp"' },
+        rpcError(
+          -32001,
+          'Unauthorized: send "Authorization: Bearer <GitOps MCP key>" or connect through OAuth.',
+        ),
+        { 'WWW-Authenticate': wwwAuthenticate(config) },
       );
+    }
+
+    const client = new GitOpsApiClient({
+      baseUrl: config.apiUrl,
+      authorization,
+      timeoutMs: config.apiTimeoutMs,
+      onCall: ({ path, status, durationMs }) =>
+        log.debug('api call', { requestId, apiPath: path, apiStatus: status, durationMs }),
+    });
+
+    const check = await validator.validate(authorization, client);
+    if (!check.ok) {
+      const headers: Record<string, string> = {};
+      if (check.status === 401) headers['WWW-Authenticate'] = wwwAuthenticate(config);
+      if (check.retryAfter !== undefined) headers['Retry-After'] = String(check.retryAfter);
+      const code = check.status === 401 ? -32001 : check.status === 429 ? -32029 : -32003;
+      return sendJson(res, check.status, rpcError(code, check.message), headers);
     }
 
     let body: unknown;
@@ -65,13 +99,6 @@ export function createHttpServer(config: Config, log: Logger): Server {
         : sendJson(res, 400, rpcError(-32700, 'Parse error: invalid JSON.'));
     }
 
-    const client = new GitOpsApiClient({
-      baseUrl: config.apiUrl,
-      authorization,
-      timeoutMs: config.apiTimeoutMs,
-      onCall: ({ path, status, durationMs }) =>
-        log.debug('api call', { requestId, apiPath: path, apiStatus: status, durationMs }),
-    });
     const server = createMcpServer({ client, log, requestId });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
@@ -103,6 +130,15 @@ export function createHttpServer(config: Config, log: Logger): Server {
     const run = async () => {
       if (path === '/healthz' && (req.method === 'GET' || req.method === 'HEAD')) {
         return sendJson(res, 200, { ok: true });
+      }
+      if (resourceMetadataPaths.includes(path)) {
+        if (req.method === 'OPTIONS') return sendNoContent(res, METADATA_CORS_HEADERS);
+        if (req.method === 'GET' || req.method === 'HEAD') {
+          return sendJson(res, 200, protectedResourceMetadata(config), {
+            ...METADATA_CORS_HEADERS,
+            'Cache-Control': 'public, max-age=300',
+          });
+        }
       }
       if (path === '/mcp') return handleMcp(req, res, requestId);
       sendJson(res, 404, { error: 'Not found' });

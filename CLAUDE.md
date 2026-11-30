@@ -9,7 +9,7 @@ Servidor MCP stateless de GitOps (ADR 0005 en el repo `gitops`). Es un cliente d
 ## Estructura
 
 - `src/config.ts`: variables de entorno. `src/log.ts`: logs JSON con campos cerrados (`LogFields`).
-- `src/http.ts`: servidor HTTP (`/mcp`, `/healthz`, auth Bearer, un server+transport por petición). `src/server.ts`: crea el `McpServer`.
+- `src/http.ts`: servidor HTTP (`/mcp`, `/healthz`, metadata OAuth, un server+transport por petición). `src/auth.ts`: `TokenValidator` (valida contra `/api/whoami` con caché), `WWW-Authenticate`, metadata RFC 9728 y CORS. `src/server.ts`: crea el `McpServer`.
 - `src/api/client.ts`: `GitOpsApiClient` (`get`, `post`, `fetchAll`), `GitOpsApiError`. `src/api/types.ts`: tipos de las respuestas de la API.
 - `src/resolve.ts`: `resolveProject`, `resolveService`, `resolveOrganization` (slug o id, caché por petición).
 - `src/tools/{code-report,cves,monitoring}.ts`: un `registerXTools(server, ctx)` por área. `src/tools/context.ts`: `ToolContext` y `runTool`. `src/tools/result.ts`: `toolResult`, `toolError`.
