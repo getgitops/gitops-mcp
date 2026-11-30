@@ -8,9 +8,12 @@ Diseño completo: ADR 0005 (`docs/adr/0005-mcp-server.md` en el repo `gitops`).
 
 ```
 Claude Code ──MCP (HTTP + Bearer gvs_…)──▶ gitops-mcp ──REST + mismo Bearer──▶ GitOps API ──▶ GitDB
-                                            (sin estado)                       (permisos, auditoría,
-                                                                                vault bloqueado)
+Claude.ai   ──MCP (HTTP + Bearer OAuth)──▶  (sin estado)                       (permisos, auditoría,
+     │                                                                          vault bloqueado,
+     └──── OAuth 2.1 (login + consentimiento) ──────────────────────────────▶   Authorization Server)
 ```
+
+- **OAuth (Claude.ai):** gitops-mcp es solo el _Resource Server_. GitOps es el _Authorization Server_ y emite como access token una clave `gvs_…` normal (audience mcp, caduca en 1 h, con refresh). gitops-mcp publica la metadata de recurso protegido (RFC 9728) para que el cliente descubra dónde autenticarse.
 
 - **Sin acceso a GitDB, sin credenciales propias, sin estado.** Cada tool son una o varias llamadas REST a `/api/...` reenviando la cabecera `Authorization` del usuario tal cual. Permisos, auditoría y rate limit viven en la API: el MCP no puede hacer nada que el usuario no pueda hacer en la UI.
 - **Transporte:** Streamable HTTP en modo stateless (un server + transport nuevo por petición, sin `Mcp-Session-Id`). Cualquier réplica atiende cualquier petición.
@@ -19,18 +22,22 @@ Claude Code ──MCP (HTTP + Bearer gvs_…)──▶ gitops-mcp ──REST + m
 
 ## Variables de entorno
 
-| Variable                | Por defecto   | Descripción                                 |
-| ----------------------- | ------------- | ------------------------------------------- |
-| `GITOPS_API_URL`        | (obligatoria) | URL base de la API de GitOps                |
-| `PORT`                  | `3000`        | Puerto HTTP                                 |
-| `GITOPS_API_TIMEOUT_MS` | `10000`       | Timeout de cada petición a la API           |
-| `LOG_LEVEL`             | `info`        | `debug`, `info`, `warn`, `error` o `silent` |
+| Variable                 | Por defecto      | Descripción                                                                                                                                   |
+| ------------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GITOPS_API_URL`         | (obligatoria)    | URL base de la API de GitOps                                                                                                                  |
+| `PORT`                   | `3000`           | Puerto HTTP                                                                                                                                   |
+| `GITOPS_API_TIMEOUT_MS`  | `10000`          | Timeout de cada petición a la API                                                                                                             |
+| `LOG_LEVEL`              | `info`           | `debug`, `info`, `warn`, `error` o `silent`                                                                                                   |
+| `MCP_PUBLIC_URL`         | (vacía)          | URL pública del endpoint MCP, p. ej. `https://mcp.cloud.getgitops.com/mcp`, sin barra final. Activa la discovery OAuth; sin ella, desactivada |
+| `GITOPS_AUTH_SERVER_URL` | `GITOPS_API_URL` | Issuer OAuth de GitOps (Authorization Server) que se anuncia en la metadata                                                                   |
 
 Ver `.env.example`.
 
 ## Endpoints
 
-- `POST /mcp`: protocolo MCP. Requiere `Authorization: Bearer gvs_…` (si no, 401 con `WWW-Authenticate: Bearer realm="gitops-mcp"`).
+- `POST /mcp`: protocolo MCP. Requiere `Authorization: Bearer gvs_…` (clave MCP manual o access token OAuth). Antes de atender la petición se valida el token con `GET /api/whoami` de GitOps (caché en memoria de 60 s, solo aciertos, clave = sha256 de la cabecera). Si falta o no es válido: HTTP 401 con `WWW-Authenticate: Bearer realm="gitops-mcp", resource_metadata="<origen>/.well-known/oauth-protected-resource/mcp"` (sin `MCP_PUBLIC_URL`, solo `Bearer realm="gitops-mcp"`). Si GitOps limita (429) se devuelve 429 con `Retry-After`; si no responde (red/5xx), 503 sin invalidar el token del cliente.
+- `OPTIONS /mcp`: preflight CORS (204). `/mcp` responde con `Access-Control-Allow-Origin: *` y expone `WWW-Authenticate` (clientes de navegador como MCP Inspector).
+- `GET /.well-known/oauth-protected-resource` y `/.well-known/oauth-protected-resource/mcp`: metadata RFC 9728 (`resource`, `authorization_servers`, `bearer_methods_supported`, `scopes_supported`, `resource_name`) con CORS. Solo con `MCP_PUBLIC_URL`; si no, 404.
 - `GET /mcp` y `DELETE /mcp`: 405 (modo stateless).
 - `GET /healthz`: `200 {"ok":true}`.
 
@@ -82,6 +89,18 @@ docker run --rm -p 3000:3000 -e GITOPS_API_URL=https://cloud.getgitops.com gitop
    ```
 
 4. Pregunta, por ejemplo: "¿qué proyectos tengo en GitOps?".
+
+## Uso desde Claude.ai (conector OAuth)
+
+Claude.ai exige OAuth 2.1 para los conectores personalizados (el servidor debe tener `MCP_PUBLIC_URL` configurada):
+
+1. **Ajustes → Conectores → Añadir conector personalizado**.
+2. URL: `https://mcp.cloud.getgitops.com/mcp`.
+3. Inicia sesión en GitOps y acepta el consentimiento.
+
+La conexión aparece en **/profile** como clave MCP "OAuth" y se revoca desde allí. El access token caduca en 1 h y Claude.ai lo refresca solo.
+
+Claude Code sigue pudiendo usar la clave manual con cabecera `Authorization: Bearer gvs_…` (ver arriba): OAuth se añade, no sustituye.
 
 Las tools aceptan referencias legibles: `org/proyecto`, `proyecto` (si es único) o `org/proyecto/servicio`, además de ids.
 

@@ -324,6 +324,13 @@ export function defaultRoutes(): Route[] {
   return [
     {
       method: 'GET',
+      pattern: /^\/api\/whoami$/,
+      handler: () => ({
+        body: { type: 'mcp', audience: 'mcp', name: 'Test key', oauth: false },
+      }),
+    },
+    {
+      method: 'GET',
       pattern: /^\/api\/projects$/,
       handler: ({ url, db }) => {
         const orgId = url.searchParams.get('organizationId');
