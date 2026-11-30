@@ -93,7 +93,20 @@ Todas devuelven primero un resumen corto y después JSON compacto (sin nulls). L
 | --------------- | ------------------- | --------------------------------------------------------------------- |
 | `list_projects` | `GET /api/projects` | Proyectos visibles (`organization?` por slug/id, `limit?`, `cursor?`) |
 
-Pendientes: Code Report y CVEs (#129), Monitoring (#130).
+### Code Report y CVEs (solo lectura)
+
+| Tool                   | API                                                  | Descripción                                                                                                 |
+| ---------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `list_services`        | `GET /api/code-report/services`                      | Servicios de un proyecto (`project`) con riesgo, severidades y política (`limit?`, `cursor?`)               |
+| `get_code_report`      | `GET /api/code-report/services/[id]`                 | Último análisis de un servicio (`service`): riesgo, severidades, política y reglas incumplidas, monitores   |
+| `list_service_cves`    | `GET /api/code-report/services/[id]/vulnerabilities` | CVEs de un servicio (`service`, `severity?[]`, `fixable?`, `limit?`, `cursor?`)                             |
+| `list_technology_cves` | `GET /api/cves/feed`                                 | Feed de CVEs por tecnología (`organization`, `technology?`, `severity?` mínima, `kev?`, `affects_me?`, ...) |
+| `get_cve`              | `GET /api/cves/[cve]`                                | Detalle de un CVE (`id`, `organization`) y servicios afectados                                              |
+| `get_cve_watchlist`    | `GET /api/cves/watchlist`                            | Tecnologías vigiladas por la organización (`organization`)                                                  |
+
+`score` es un **riesgo** (más alto = peor). Los servicios se identifican como `org/proyecto/servicio` o por id. Con el feed de CVEs desactivado, las tools de CVEs lo indican sin error. Ejemplos: "¿cómo está el code report de acme/billing/api?", "¿qué CVEs críticos afectan a acme/billing?", "¿qué CVEs de la lista KEV me afectan en acme?".
+
+Pendientes: Monitoring (#130).
 
 ## Licencia
 
